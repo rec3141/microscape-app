@@ -15,6 +15,9 @@
  * silva-ref, silva-parc: all of SILVA 144 SSURef and SSUParc (earthdna SSURef / Parc builds), served by nginx
  *        like gtdb from /data/web/earthdna-ref/silva144-{ssuref,parc}/. Separate maps from NR99, so the runs'
  *        placements (made against silva144-2) don't belong on them.
+ * ltplus: in static/earthdna/ltplus-2026-07/, the LTPlus July 2026 release (earthdna pipeline/ltp_prep.py): 16S rRNA
+ *        genes of type strains plus the release's other sequences, with globe.json traits type_strain and
+ *        type_species. Its own map, so the runs' placements don't belong on it.
  * motus: in static/earthdna/motus41/, one point per mOTUs-db 4.1 mOTU detected in a metagenome (earthdna
  *        pipeline/build_motus.sh); models '' (marker-gene 5-mers) and abund (co-occurrence across metagenomes).
  * motus-genomes, -full, -all: every 10 kb fragment of the 124k mOTU representative genomes (24.1M) embedded together
@@ -107,6 +110,23 @@ export const DATASETS: Dataset[] = [
 		method: '5-mer composition',
 		family: 'ssu',
 		variant: 'SILVA SSUParc (15.4M, 215 MB)'
+	},
+	{
+		slug: 'ltplus',
+		name: 'LTPlus',
+		base: '/earthdna/ltplus-2026-07',
+		version: 'ltplus-2026-07-1',
+		release: null,
+		count: 88171,
+		unit: ['sequence', 'sequences'],
+		blurb: 'The 88k 16S rRNA genes of LTPlus (July 2026), the Living Tree Project\'s type strains and the other sequences it adds: highlight the 22k type strains or the type species.',
+		source: '16S rRNA sequences from LTPlus (All-Species Living Tree Project, July 2026 release)',
+		sourceLink: { text: 'LTP', href: 'https://imedea.uib-csic.es/mmg/ltp/' },
+		preview: '/earthdna/previews/ltplus.webp',
+		method: '5-mer composition',
+		pointSize: 1.5,
+		family: 'ssu',
+		variant: 'LTPlus type strains and more (88k)'
 	},
 	{
 		slug: 'gtdb',

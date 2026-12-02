@@ -257,12 +257,12 @@ void main() {
 	const R0 = [0, 1, 0, 0, 0, 1, 1, 0, 0];  // world -> view: lon 0 / lat 0 faces the viewer, north up
 	let rot = R0.slice(), zoom = 1, flat = false, spin = false;  // spin starts off; the Spin toggle turns it on
 	let N = 0, meta = null, grp, gen, lin, spc, rec = null, LL, cellStart, cellIdx, selBuf, sel, hasSel = false;
-	// genome traits (globe.json traits; GTDB: cultured, named, type_material): one byte per point, bit k = trait k
+	// point traits (globe.json traits; GTDB: cultured, named, type_material; LTPlus: type_strain, type_species): one byte per point, bit k = trait k
 	// trait = bit highlighted (-1 none); traitNeg highlights the points without it (uncultured, unnamed)
 	let traits = null, trait = -1, traitNeg = false;
 	// a point's row in the taxonomy arrays: itself, or its record (genome) when the data come per record
 	const T = (i) => rec ? rec[i] : i;
-	const TRAIT_LABEL = { cultured: 'Cultured isolates', named: 'Named species', type_material: 'Type material' };
+	const TRAIT_LABEL = { cultured: 'Cultured isolates', named: 'Named species', type_material: 'Type material', type_strain: 'Type strains', type_species: 'Type species' };
 	const TRAIT_NOT = { cultured: 'Uncultured (MAGs, single cells)', named: 'Unnamed species' };
 	let domIx = null, rankArr = null, rankNames = null, cidx = null, cidxBuf = null, asvFilter = '';
 	// one RGBA texel per colour slot, COLW wide; rows grow with the number of slots (texel past the end reads black)
