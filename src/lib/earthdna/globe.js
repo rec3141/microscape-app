@@ -13,7 +13,7 @@ import { TAXON_SYNONYMS } from './taxa';
  *            uint16 + group uint8), tax.bin (genus, lineage uint16, species
  *            uint16, or uint32 when globe.json says speciesBytes 4),
  *            ranks.bin (phylum, class, order, family uint16),
- *            layout_sculpt.bin, flags.bin
+ *            layout_sculpt.bin, flags.bin, notes.bin (with globe.json notes: a note per point for the tooltip)
  *            With globe.json `records` (GTDB, all fragments), tax.bin, ranks.bin and traits.bin hold one entry per
  *            record (genome) and records.bin gives each point its record (uint32)
  *   version  data build id, added to every data URL (?v=) so a rebuilt globe is never read from cache
@@ -260,6 +260,9 @@ void main() {
 	// genome traits (globe.json traits; GTDB: cultured, named, type_material): one byte per point, bit k = trait k
 	// trait = bit highlighted (-1 none); traitNeg highlights the points without it (uncultured, unnamed)
 	let traits = null, trait = -1, traitNeg = false;
+	// per-point notes (globe.json notes, notes.bin from earthdna pack_globe.py --notes: one byte, the note's index, 0 =
+	// none), added to the tooltip; e.g. SILVA genes whose organelle label earthdna organelle_check.py replaced
+	let notes = null;
 	// a point's row in the taxonomy arrays: itself, or its record (genome) when the data come per record
 	const T = (i) => rec ? rec[i] : i;
 	const TRAIT_LABEL = { cultured: 'Cultured isolates', named: 'Named species', type_material: 'Type material' };
@@ -1022,6 +1025,11 @@ void main() {
 			if (flagMode && flags && flags[i] > 0) {
 				const d = document.createElement('div'); d.className = 'w';
 				d.textContent = `Labelled ${gr.split(' · ')[1] || gr}, but its neighbours are ${(meta.groups[majg[i]] || 'other').replace(' · ', ' › ')}`;
+				tip.appendChild(d);
+			}
+			if (notes && notes[i] > 0) {
+				const d = document.createElement('div'); d.className = 'n';
+				d.textContent = meta.notes[notes[i]];
 				tip.appendChild(d);
 			}
 			placeTip(tip, cx, cy);
@@ -1919,6 +1927,10 @@ void main() {
 					rankPct = meta.ranks.levels.map((l) => { const q = meta.rankPercent.indexOf(l); return q < 0 ? null : u.subarray(q * N, (q + 1) * N); });
 				}
 			} catch { /* no shares */ }
+		}
+		if (meta.notes?.length > 1) {
+			const nb = await fetchBin('notes.bin').catch(() => null);
+			if (nb && nb.length === N) notes = nb;
 		}
 		// Highlight: genome traits (traits.bin, GTDB) and taxonomic disagreements (flags.bin, the label checks)
 		const selEl = $('trait');

@@ -96,6 +96,7 @@
 .earthdna #tip .g { font-family: var(--f-taxon); font-style: italic; font-size: 1rem; }
 .earthdna #tip .m { color: var(--muted); }
 .earthdna #tip .w { color: var(--gold); margin-top: 3px; }
+.earthdna #tip .n { margin-top: 3px; font-style: italic; max-width: 26em; }
 .earthdna .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; vertical-align: 0; }
 .earthdna .dot.red { background: #f45c7a; }
 .earthdna .dot.amber { background: #f7bf4c; }
