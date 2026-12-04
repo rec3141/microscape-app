@@ -13,7 +13,7 @@ import { TAXON_SYNONYMS } from './taxa';
  *            uint16 + group uint8), tax.bin (genus, lineage uint16, species
  *            uint16, or uint32 when globe.json says speciesBytes 4),
  *            ranks.bin (phylum, class, order, family uint16),
- *            layout_sculpt.bin, flags.bin
+ *            layout_sculpt.bin, flags.bin, notes.bin (with globe.json notes: a note per point for the tooltip)
  *            With globe.json `records` (GTDB, all fragments), tax.bin, ranks.bin and traits.bin hold one entry per
  *            record (genome) and records.bin gives each point its record (uint32)
  *   version  data build id, added to every data URL (?v=) so a rebuilt globe is never read from cache
@@ -260,6 +260,9 @@ void main() {
 	// point traits (globe.json traits; GTDB: cultured, named, type_material; LTPlus: type_strain, type_species): one byte per point, bit k = trait k
 	// trait = bit highlighted (-1 none); traitNeg highlights the points without it (uncultured, unnamed)
 	let traits = null, trait = -1, traitNeg = false;
+	// per-point notes (globe.json notes, notes.bin from earthdna pack_globe.py --notes: one byte, the note's index, 0 =
+	// none), added to the tooltip; e.g. SILVA genes whose organelle label earthdna organelle_check.py replaced
+	let notes = null;
 	// a point's row in the taxonomy arrays: itself, or its record (genome) when the data come per record
 	const T = (i) => rec ? rec[i] : i;
 	const TRAIT_LABEL = { cultured: 'Cultured isolates', named: 'Named species', type_material: 'Type material', type_strain: 'Type strains', type_species: 'Type species' };
@@ -591,7 +594,35 @@ void main() {
 		});
 		dirty = true;
 	}
+	// rings on the sequences an id search found (findId), kept on their points as the globe turns
+	let found = [];
+	const foundPool = [];
+	function placeFound() {
+		const box = $('labels'), lw = canvas.clientWidth, h = canvas.clientHeight, sc = scale(), w = wallSpan(lw), X0 = wallX0(lw);
+		let k = 0;
+		if (!dome && !morph) for (const i of found) {
+			const q = toView(toXyz(LL[2 * i], LL[2 * i + 1]));
+			let x, y;
+			if (!flat) { if (q[2] < 0) continue; const f = FOC / (CAM - q[2]); x = q[0] * f; y = q[1] * f; }
+			else {
+				const lam = Math.atan2(q[0], q[2]), phi = Math.asin(Math.max(-1, Math.min(1, q[1])));
+				let t = phi; for (let n = 0; n < 6; n++) t -= (2 * t + Math.sin(2 * t) - Math.PI * Math.sin(phi)) / (2 + 2 * Math.cos(2 * t) + 1e-6);
+				x = 0.9003163 * lam * Math.cos(t) * 0.5; y = 1.4142136 * Math.sin(t) * 0.5;
+			}
+			const sx = x * sc[0] * lw / 2 + w / 2 - X0, sy = (1 - y * sc[1]) / 2 * h;
+			let el = foundPool[k];
+			if (!el) {
+				el = document.createElement('div');
+				el.style.cssText = 'position:absolute;left:0;top:0;width:20px;height:20px;border:2px solid #fff;border-radius:50%;box-shadow:0 0 0 2px #06101c,inset 0 0 0 1px #06101c;pointer-events:none';
+				box.appendChild(el); foundPool.push(el);
+			}
+			el.style.transform = `translate(${(sx - 10).toFixed(1)}px, ${(sy - 10).toFixed(1)}px)`;
+			el.hidden = false; k++;
+		}
+		for (; k < foundPool.length; k++) foundPool[k].hidden = true;
+	}
 	function placeLabels() {
+		placeFound();
 		const box = $('labels');
 		if (!labelSets.length || morph || !labelsOn) { for (const el of labelPool) el.hidden = true; return; }
 		if (dome) return placeDomeLabels();
@@ -681,6 +712,46 @@ void main() {
 		const r = await fetch(url(name));
 		if (!r.ok) throw new Error(`${r.status} ${name}`);
 		return new Uint8Array(await r.arrayBuffer());
+	}
+	// sequence ids (globe.json ids, earthdna pack_globe.py --ids), a small file at a time: ids/p/ by point,
+	// ids/a/ by a hash of the accession (the id up to its first '.')
+	const idFiles = new Map();
+	function idLines(path) {
+		if (!idFiles.has(path)) idFiles.set(path, fetch(url(path)).then((r) => (r.ok ? r.text() : Promise.reject(new Error(`${r.status} ${path}`)))).then((t) => t.split('\n')));
+		return idFiles.get(path);
+	}
+	const pad4 = (k) => String(k).padStart(4, '0');
+	function fnv1a(t) {
+		let h = 0x811c9dc5;
+		for (const b of new TextEncoder().encode(t)) h = Math.imul(h ^ b, 0x01000193) >>> 0;
+		return h;
+	}
+	async function idOf(i) {
+		if (!meta.ids) return null;
+		const lines = await idLines(`ids/p/${pad4(Math.floor(i / meta.ids.per))}.txt`).catch(() => null);
+		return lines?.[i % meta.ids.per] || null;
+	}
+	// a search by id: an exact id, or an accession for all its genes; turns to the first and rings them all
+	async function findId(q) {
+		q = q.trim();
+		if (!meta.ids || !q) return false;
+		const acc = q.split('.')[0].toUpperCase(), Q = q.toUpperCase();
+		const lines = await idLines(`ids/a/${pad4(fnv1a(acc) % meta.ids.shards)}.txt`).catch(() => null);
+		if (!lines || !alive) return false;
+		const hits = [];
+		for (const l of lines) {
+			const t = l.indexOf('\t'); if (t < 0) continue;
+			const id = l.slice(0, t).toUpperCase();
+			if (id === Q || (acc === Q && id.split('.')[0] === acc)) hits.push([l.slice(0, t), +l.slice(t + 1)]);
+		}
+		if (!hits.length) { found = []; dirty = true; $('status').textContent = `No sequence ${q} in this globe.`; return false; }
+		found = hits.slice(0, 50).map((h) => h[1]);
+		const [id, i] = hits[0], p = toXyz(LL[2 * i], LL[2 * i + 1]);
+		stopSpin(); centreOn(Math.atan2(p[1], p[0]), Math.asin(Math.max(-1, Math.min(1, p[2])))); setZoom(Math.max(zoom, 6));
+		const g = meta.genera[gen[T(i)]], sp = meta.species[spc[T(i)]];
+		$('status').textContent = (hits.length > 1 ? `${hits.length.toLocaleString()} sequences from ${acc}, ringed; centred on ` : '') + `${id} · ${sp || (g ? g + ' sp.' : (meta.groups[grp[i]] || '').replace(' · ', ' › '))}`;
+		dirty = true;
+		return true;
 	}
 	async function ensureFlags() {
 		if (flags) return true;
@@ -1024,6 +1095,11 @@ void main() {
 				d.textContent = `Labelled ${gr.split(' · ')[1] || gr}, but its neighbours are ${(meta.groups[majg[i]] || 'other').replace(' · ', ' › ')}`;
 				tip.appendChild(d);
 			}
+			if (notes && notes[i] > 0) {
+				const d = document.createElement('div'); d.className = 'n';
+				d.textContent = meta.notes[notes[i]];
+				tip.appendChild(d);
+			}
 			placeTip(tip, cx, cy);
 		});
 	}
@@ -1060,27 +1136,58 @@ void main() {
 		for (const v of byName.values()) v.sort((a, b) => b.count - a.count);
 	}
 	const uses = (name) => byName.get((name || '').toLowerCase()) || [];
-	// the most-used taxon of that name (exact, case-insensitive) and the lineage above it: at each higher rank
-	// the taxon most of its members carry, so a few mislabelled references cannot hang it under the wrong domain
+	// the most-used taxon of that name (exact, case-insensitive) and the lineage above it: from the tree when the globe
+	// has one, otherwise at each higher rank the taxon most of its members carry, so a few mislabelled references
+	// cannot hang it under the wrong domain
 	function find(name) {
 		const hit = uses(name)[0];
 		return hit ? lineageAt(hit.rank, hit.code) : null;
 	}
+	// the taxonomy as a tree (tree.bin, earthdna pack_globe.py): for ranks 1.. (phylum .. species), each code's nearest
+	// named ancestor; ranks it skips make one "unclassified" step
+	let tree = null;
+	function treeLineage(r, c) {
+		const up = [{ rank: r, code: c }];
+		while (r > 0) { const k = tree.off[r] + c; [r, c] = [tree.rank[k], tree.code[k]]; up.push({ rank: r, code: c }); }
+		const out = [];
+		for (const t of up.reverse()) {
+			const prev = out[out.length - 1];
+			if (prev && t.rank > prev.rank + 1) out.push({ rank: t.rank - 1, code: NONE, from: prev.rank + 1, name: unclassifiedName(prev.rank + 1, t.rank - 1), parent: prev });
+			out.push({ rank: t.rank, code: t.code, name: rankNames[t.rank][t.code] });
+		}
+		return out;
+	}
 	function lineageAt(r, c) {
+		if (tree && !labelKey) return treeLineage(r, c);
 		const tally = Array.from({ length: r }, () => new Map());
 		for (let i = 0; i < N; i++) {
 			if (rankCode(r, i) !== c) continue;
 			for (let q = 0; q < r; q++) { const k = rankCode(q, i); tally[q].set(k, (tally[q].get(k) || 0) + 1); }
 		}
+		// most of the taxon's points unnamed at a rank: an "unclassified" step there, so a few stray names cannot
+		// stand for the whole taxon; consecutive unnamed ranks make one step
 		const out = [];
 		tally.forEach((m, q) => {
 			let best = NONE, n = -1;
-			for (const [k, v] of m) if (k !== NONE && v > n) { best = k; n = v; }
+			for (const [k, v] of m) if (v > n || (v === n && k !== NONE)) { best = k; n = v; }
+			const prev = out[out.length - 1];
 			if (best !== NONE) out.push({ rank: q, code: best, name: rankNames[q][best] });
+			else if (prev?.code === NONE && prev.rank === q - 1) { prev.rank = q; prev.name = unclassifiedName(prev.from, q); }
+			else out.push({ rank: q, code: NONE, from: q, name: unclassifiedName(q, q), parent: prev ?? null });
 		});
 		out.push({ rank: r, code: c, name: rankNames[r][c] });
 		return out;
 	}
+	// a picked "unclassified" taxon: the points of its parent with no name at ranks from..rank
+	const unclassifiedName = (from, to) => `unclassified ${curLevels[from]}` + (to > from ? `–${curLevels[to]}` : '');
+	function inTaxon(t, i) {
+		if (!t || t.rank < 0) return true;
+		if (t.code !== NONE) return rankCode(t.rank, i) === t.code;
+		for (let q = t.from; q <= t.rank; q++) if (rankCode(q, i) !== NONE) return false;
+		return inTaxon(t.parent, i);
+	}
+	// the name a picked taxon goes by: its own, or for an unclassified one its nearest named ancestor's
+	const namedOf = (t) => (!t ? '' : t.code === NONE ? namedOf(t.parent) : t.rank < 0 ? t.name : rankNames[t.rank][t.code]);
 	// "contains" search (globe.json contains, contains_<rank>.bin from earthdna pack_globe.py --contains): every point
 	// carrying a taxon at or above the threshold, not only the points it labels. A rank's file loads on first use.
 	const containsFiles = new Map(), memberCache = new Map();
@@ -1190,10 +1297,10 @@ void main() {
 		const cm = filter?.contains ? memberCache.get(filter.contains) : null;  // a "contains" search (findAny), or a taxon picked inside one
 		const mk = mark?.contains ? memberCache.get(mark.contains) : null;
 		const counts = new Map();
-		let members = 0, marked = 0;
+		let members = 0, marked = 0, nextNamed = rankNames.length;
 		for (let i = 0; i < N; i++) {
 			const traitOk = trait < 0 || (((traits[T(i)] >> trait) & 1) === 1) !== traitNeg;
-			const inside = (!filter || ((!cm || cm[i] === 1) && (filter.rank < 0 || rankCode(filter.rank, i) === filter.code))) && traitOk;
+			const inside = (!filter || ((!cm || cm[i] === 1) && inTaxon(filter, i))) && traitOk;
 			const lit = mk ? mk[i] === 1 && traitOk : inside;
 			sel[i] = lit ? 1 : 0;
 			if (lit) marked++;
@@ -1201,10 +1308,14 @@ void main() {
 			members++;
 			const c = rankCode(level, i);
 			counts.set(c, (counts.get(c) || 0) + 1);
+			// unnamed here: the first deeper rank where any of these points has a name (where drilling in goes)
+			if (c === NONE && nextNamed > level + 1) for (let q = level + 1; q < nextNamed; q++) if (rankCode(q, i) !== NONE) { nextNamed = q; break; }
 		}
 		hasSel = (!!filter || !!mk || trait >= 0) && marked < N;
-		const ranked = [...counts].sort((a, b) => (a[0] === NONE) - (b[0] === NONE) || b[1] - a[1])
-			.map(([code, count]) => ({ code, count, name: code === NONE ? 'unclassified' : rankNames[level][code] }));
+		const ranked = [...counts].sort((a, b) => b[1] - a[1])
+			.map(([code, count]) => code === NONE
+				? { code, count, name: 'unclassified', next: nextNamed < rankNames.length ? nextNamed : undefined }
+				: { code, count, name: rankNames[level][code] });
 		// every listed taxon gets its own slot and colour; unclassified is the bright one
 		const palette = generatePalette(ranked.length), slot = new Map(), cols = new Float32Array(3 * (ranked.length + 1));
 		ranked.forEach((t, k) => {
@@ -1220,7 +1331,7 @@ void main() {
 		gl.bindBuffer(gl.ARRAY_BUFFER, cidxBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, cidx);
 		gl.bindBuffer(gl.ARRAY_BUFFER, selBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, sel);
 		// ASVs: kept when their lineage names the filter taxon; counted against each listed taxon by name
-		asvFilter = filter ? norm(filter.rank < 0 ? filter.name : rankNames[filter.rank][filter.code]) : '';
+		asvFilter = filter ? norm(namedOf(filter)) : '';
 		if (asv) {
 			const byName = new Map(ranked.map((t) => [norm(t.name), t]));
 			for (const t of ranked) t.asvs = 0;
@@ -1231,7 +1342,9 @@ void main() {
 			}
 			syncAsvOn();
 		}
-		const what = !filter ? '' : filter.rank < 0 ? `${filter.name} present` : rankNames[filter.rank][filter.code] + (filter.within ? ` with ${filter.within} present` : '');
+		const what = !filter ? '' : filter.rank < 0 ? `${filter.name} present`
+			: (filter.code === NONE ? (namedOf(filter) ? `${namedOf(filter)}, ${filter.name}` : filter.name) : rankNames[filter.rank][filter.code])
+				+ (filter.within ? ` with ${filter.within} present` : '');
 		const said = mk ? `${mark.name} present · ${marked.toLocaleString()} ${unit}` + (what ? ` (list: ${what} · ${members.toLocaleString()})` : '')
 			: what ? `${what} · ${members.toLocaleString()} ${unit}` : '';
 		if (!flagMode) $('status').textContent = said || IDLE;  // disagreements keep their summary
@@ -1242,16 +1355,18 @@ void main() {
 	// a click copies the point's record (copyRecord); a click on empty space clears a pick made in the picker
 	function pickPoint(cx, cy) {
 		const i = nearest(cx, cy);
-		if (i < 0) { if (hasSel || pickedLevel >= 0) onClear(); return; }
+		if (i < 0) { if (found.length) { found = []; dirty = true; } if (hasSel || pickedLevel >= 0) onClear(); return; }
 		if (rankArr) copyRecord(i);
 	}
 	// a clicked point's record to the clipboard, as "field<TAB>value" lines (pastes as two spreadsheet columns), the
 	// same whichever labels are on: its record (the first label set with one), each label set's path, then its taxonomy
 	// (on globes of metagenomes, the predominant lineage). Label sets not yet shown are loaded first.
 	async function copyRecord(i) {
+		const idReq = idOf(i);
 		for (const def of meta.labelSets ?? []) await loadSet(def, true);
+		const id = await idReq;
 		if (!alive) return;
-		const out = [], cap = (x) => x.charAt(0).toUpperCase() + x.slice(1);
+		const out = id ? [['Sequence', id]] : [], cap = (x) => x.charAt(0).toUpperCase() + x.slice(1);
 		const S = Object.values(setInfo)[0];
 		if (S) {
 			const v = S.rows[i].split('\t');
@@ -1270,7 +1385,7 @@ void main() {
 		if (!out.length || !navigator.clipboard) return;
 		const text = out.map((x) => x.join('\t')).join('\n');
 		navigator.clipboard.writeText(text).then(
-			() => { if (alive) $('status').textContent = `Copied ${S ? `the ${unitOne} record` : 'the taxonomy'} to the clipboard.`; },
+			() => { if (alive) $('status').textContent = `Copied ${S ? `the ${unitOne} record` : id ? `${id} and its taxonomy` : 'the taxonomy'} to the clipboard.`; },
 			() => {}
 		);
 	}
@@ -1339,7 +1454,7 @@ void main() {
 		buildLabels();
 		const start = key ? Math.min(2, curLevels.length - 1) : Math.max(0, curLevels.indexOf('class'));
 		view(start, null);
-		onTaxa({ levels: curLevels, names: rankNames, find: findAny, count, describe, start, noun: key ? 'category' : 'taxon', title: key ? meta.labelSets.find((x) => x.key === key).name : 'Taxa', searchNames: searchNames(), predominant: !!meta.contains && !key, lineage: key ? undefined : find, at: lineageAt });
+		onTaxa({ levels: curLevels, names: rankNames, find: findAny, count, describe, start, noun: key ? 'category' : 'taxon', title: key ? meta.labelSets.find((x) => x.key === key).name : 'Taxa', searchNames: searchNames(), predominant: !!meta.contains && !key, lineage: key ? undefined : find, at: lineageAt, findId: meta.ids ? findId : undefined });
 		return true;
 	}
 	on(window, 'keydown', (e) => { if (e.key === 'Escape' && !(e.target instanceof HTMLInputElement)) onClear(); });
@@ -1702,7 +1817,10 @@ void main() {
 	let leading = !SYNC || Q.has('lead'), epoch = 0, lastSync = null, syncBound = '', syncIndexed = '', syncVw = '', syncOv = null;
 	const r6 = (v) => Math.round(v * 1e6) / 1e6;
 	const post = (what, body) => fetch(`${SYNC}/${what}`, { method: 'POST', body, headers: { 'content-type': 'application/json' } });
-	const filterDesc = (f) => (f ? (f.contains ? { n: f.within ?? f.name, k: 1, r: f.rank, c: f.code } : { r: f.rank, c: f.code }) : null);
+	const filterDesc = (f) => (f ? (f.contains ? { n: f.within ?? f.name, k: 1, r: f.rank, c: f.code }
+		: f.code === NONE ? { r: f.rank, c: f.code, f: f.from, p: filterDesc(f.parent) } : { r: f.rank, c: f.code }) : null);
+	const descFilter = (d) => (!d ? null : d.c === NONE
+		? { rank: d.r, code: NONE, from: d.f, name: unclassifiedName(d.f, d.r), parent: descFilter(d.p) } : { rank: d.r, code: d.c });
 	function snapshot() {
 		return {
 			e: epoch, from: ID, path: location.pathname, rot: rot.map(r6), zoom: r6(zoom), view: dome ? 'dome' : flat ? 'flat' : 'globe', alt: r6(domeAlt),
@@ -1753,7 +1871,7 @@ void main() {
 			const hit = containsLookup(f.n), r = f.r ?? -1;
 			if (hit) { try { filter = { rank: r, code: r < 0 ? -1 : f.c, name: r < 0 ? hit.name : rankNames[r][f.c], contains: await containsMembers(hit), within: r < 0 ? undefined : hit.name }; } catch { /* shown unfiltered */ } }
 		}
-		else if (f) filter = { rank: f.r, code: f.c };
+		else if (f) filter = descFilter(f);
 		let mark = null;
 		if (s.vw?.m) { const hit = containsLookup(s.vw.m); if (hit) { try { mark = { rank: -1, code: -1, name: hit.name, contains: await containsMembers(hit) }; } catch { /* shown unmarked */ } } }
 		if (s.asv !== asvOn && runs.length) await toggleAsv();
@@ -1910,6 +2028,14 @@ void main() {
 		const R = meta.ranks;
 		rankNames = taxNames = [doms, ...R.levels.slice(1, 5).map((l) => R.names[l]), meta.genera, meta.species];
 		curLevels = R.levels;
+		if (meta.tree) {
+			const b = await fetchBin('tree.bin').catch(() => null), lens = rankNames.slice(1).map((x) => x.length);
+			const T = lens.reduce((x, y) => x + y, 0), pad = T % 2;
+			if (b && b.length === 3 * T + pad) {
+				const off = [0, 0]; for (const n of lens) off.push(off[off.length - 1] + n);  // off[r]: rank r's first entry
+				tree = { off, rank: b.subarray(0, T), code: new Uint16Array(b.buffer.slice(b.byteOffset + T + pad, b.byteOffset + 3 * T + pad)) };
+			}
+		}
 		if (meta.tipPercent) { try { const b = await fetchBin('tippct.bin'); if (b.length === N) tipPct = b; } catch { /* no percentages */ } }
 		if (meta.rankPercent) {
 			try {
@@ -1919,6 +2045,10 @@ void main() {
 					rankPct = meta.ranks.levels.map((l) => { const q = meta.rankPercent.indexOf(l); return q < 0 ? null : u.subarray(q * N, (q + 1) * N); });
 				}
 			} catch { /* no shares */ }
+		}
+		if (meta.notes?.length > 1) {
+			const nb = await fetchBin('notes.bin').catch(() => null);
+			if (nb && nb.length === N) notes = nb;
 		}
 		// Highlight: genome traits (traits.bin, GTDB) and taxonomic disagreements (flags.bin, the label checks)
 		const selEl = $('trait');
@@ -1950,7 +2080,7 @@ void main() {
 		$('loading').hidden = true; dirty = true;
 		// amplicon runs load and show only when asked (Show amplicon runs)
 		namesIndex();
-		onTaxa({ levels: R.levels, names: rankNames, find: findAny, count, describe, searchNames: searchNames(), predominant: !!meta.contains, lineage: find, at: lineageAt });
+		onTaxa({ levels: R.levels, names: rankNames, find: findAny, count, describe, searchNames: searchNames(), predominant: !!meta.contains, lineage: find, at: lineageAt, findId: meta.ids ? findId : undefined });
 		// Labels: the taxonomy, or a label set the globe carries (e.g. each point's environment)
 		if (meta.labelSets?.length) {
 			const lEl = $('labelSet');

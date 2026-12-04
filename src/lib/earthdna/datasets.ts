@@ -18,6 +18,9 @@
  * ltplus: in static/earthdna/ltplus-2026-07/, the LTPlus July 2026 release (earthdna pipeline/ltp_prep.py): 16S rRNA
  *        genes of type strains plus the release's other sequences, with globe.json traits type_strain and
  *        type_species. Its own map, so the runs' placements don't belong on it.
+ * silva-ref-relabel: the SSURef globe with SILVA's misplaced organelle labels replaced by the compartment each gene's
+ *        sequence was called as (earthdna pipeline/organelle_check.py, rec3141/earthdna#11), with a note on hover and the
+ *        taxonomy layout re-run on the new labels; nginx from /data/web/earthdna-ref/silva144-ssuref-relabel/.
  * motus: in static/earthdna/motus41/, one point per mOTUs-db 4.1 mOTU detected in a metagenome (earthdna
  *        pipeline/build_motus.sh); models '' (marker-gene 5-mers) and abund (co-occurrence across metagenomes).
  * motus-genomes, -full, -all: every 10 kb fragment of the 124k mOTU representative genomes (24.1M) embedded together
@@ -85,7 +88,7 @@ export const DATASETS: Dataset[] = [
 		slug: 'silva-ref',
 		name: 'SSU Ref',
 		base: '/earthdna/silva144-ssuref',
-		version: 'silva144-ssuref-1',
+		version: 'silva144-ssuref-2',
 		release: null,
 		count: 9183096,
 		unit: ['sequence', 'sequences'],
@@ -95,6 +98,21 @@ export const DATASETS: Dataset[] = [
 		method: '5-mer composition',
 		family: 'ssu',
 		variant: 'SILVA SSURef (9.2M, 145 MB)'
+	},
+	{
+		slug: 'silva-ref-relabel',
+		name: 'SSU Ref',
+		base: '/earthdna/silva144-ssuref-relabel',
+		version: 'silva144-ssuref-relabel-2',
+		release: null,
+		count: 9183096,
+		unit: ['sequence', 'sequences'],
+		blurb: 'SILVA 144 SSURef with 144,570 genes relabelled by the compartment their sequence comes from: plant nuclear 18S that SILVA files under Chloroplast or Mitochondria, and the reverse. Hover over a point to see whether it was relabelled.',
+		source: 'SSU rRNA sequences from SILVA 144 SSURef, organelle labels corrected',
+		preview: '/earthdna/previews/silva-ref-relabel.webp',
+		method: '5-mer composition',
+		family: 'ssu',
+		variant: 'SILVA SSURef, organelle labels corrected (9.2M, 145 MB)'
 	},
 	{
 		slug: 'silva-parc',

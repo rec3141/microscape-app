@@ -63,6 +63,8 @@ export interface Taxon {
 	name: string;
 	contains?: string; // a "contains" search: every point carrying this taxon (rank and code are -1, or the taxon picked among those points)
 	within?: string; // with a picked taxon inside a "contains" search: the taxon searched for
+	from?: number; // code NONE: the points of parent with no name at ranks from..rank
+	parent?: Taxon | null;
 }
 
 export interface RankedTaxon {
@@ -71,6 +73,7 @@ export interface RankedTaxon {
 	count: number;
 	asvs?: number;
 	color: string;
+	next?: number; // the unclassified row: the first deeper rank where some of its points have a name (absent: none do)
 }
 
 export interface Taxa {
@@ -83,6 +86,7 @@ export interface Taxa {
 	title?: string;
 	searchNames?: string[]; // what the search box suggests, when it can find more than the label names // the panel heading ('Taxa' by default; a label set's name)
 	lineage?: (name: string) => Taxon[] | null; // where a name sits in the labels (find may answer a "contains" search instead)
+	findId?: (q: string) => Promise<boolean>; // a sequence id or accession: turn to it and ring it (globe.json ids)
 	at?: (rank: number, code: number) => Taxon[]; // a taxon and the lineage above it (the taxa most of its points carry)
 	predominant?: boolean; // each point is labelled by its predominant taxon (a metagenome's most abundant lineage)
 	noun?: string; // what a name is, for the search box ('taxon' by default; 'category' for environment labels)

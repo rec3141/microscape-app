@@ -9,6 +9,7 @@
 		candidates?: string[];
 		maxSuggestions?: number;
 		onPick?: ((s: string) => void) | null;
+		onSubmit?: ((s: string) => void) | null; // Enter with no suggestion showing: the text as typed
 		onType?: (() => void) | null; // fired on manual edits only — pick() sets the value directly
 		onClear?: (() => void) | null; // given: an × in the box empties it and calls this
 		// Extra strings to search for besides what was typed, so a name that has
@@ -26,6 +27,7 @@
 		candidates = [],
 		maxSuggestions = 8,
 		onPick = null,
+		onSubmit = null,
 		onType = null,
 		onClear = null,
 		expand = null,
@@ -70,7 +72,10 @@
 	}
 
 	function handleKeydown(e: KeyboardEvent) {
-		if (!suggestions.length) return;
+		if (!suggestions.length) {
+			if (e.key === 'Enter' && onSubmit && value.trim()) { e.preventDefault(); focused = false; onSubmit(value); }
+			return;
+		}
 		if (e.key === 'ArrowDown') {
 			e.preventDefault();
 			selectedIdx = Math.min(selectedIdx + 1, suggestions.length - 1);
@@ -96,7 +101,7 @@
 		type="text"
 		bind:value
 		{placeholder}
-		oninput={() => onType?.()}
+		oninput={() => { focused = true; onType?.(); }}
 		onfocus={() => (focused = true)}
 		onblur={() => setTimeout(() => (focused = false), 150)}
 		onkeydown={handleKeydown}
