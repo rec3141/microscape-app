@@ -13,7 +13,7 @@ import { TAXON_SYNONYMS } from './taxa';
  *            uint16 + group uint8), tax.bin (genus, lineage uint16, species
  *            uint16, or uint32 when globe.json says speciesBytes 4),
  *            ranks.bin (phylum, class, order, family uint16),
- *            layout_sculpt.bin, flags.bin
+ *            layout_sculpt.bin, flags.bin, notes.bin (with globe.json notes: a note per point for the tooltip)
  *            With globe.json `records` (GTDB, all fragments), tax.bin, ranks.bin and traits.bin hold one entry per
  *            record (genome) and records.bin gives each point its record (uint32)
  *   version  data build id, added to every data URL (?v=) so a rebuilt globe is never read from cache
@@ -260,6 +260,9 @@ void main() {
 	// genome traits (globe.json traits; GTDB: cultured, named, type_material): one byte per point, bit k = trait k
 	// trait = bit highlighted (-1 none); traitNeg highlights the points without it (uncultured, unnamed)
 	let traits = null, trait = -1, traitNeg = false;
+	// per-point notes (globe.json notes, notes.bin from earthdna pack_globe.py --notes: one byte, the note's index, 0 =
+	// none), added to the tooltip; e.g. SILVA genes whose organelle label earthdna organelle_check.py replaced
+	let notes = null;
 	// a point's row in the taxonomy arrays: itself, or its record (genome) when the data come per record
 	const T = (i) => rec ? rec[i] : i;
 	const TRAIT_LABEL = { cultured: 'Cultured isolates', named: 'Named species', type_material: 'Type material' };
@@ -1024,6 +1027,11 @@ void main() {
 				d.textContent = `Labelled ${gr.split(' · ')[1] || gr}, but its neighbours are ${(meta.groups[majg[i]] || 'other').replace(' · ', ' › ')}`;
 				tip.appendChild(d);
 			}
+			if (notes && notes[i] > 0) {
+				const d = document.createElement('div'); d.className = 'n';
+				d.textContent = meta.notes[notes[i]];
+				tip.appendChild(d);
+			}
 			placeTip(tip, cx, cy);
 		});
 	}
@@ -1072,15 +1080,30 @@ void main() {
 			if (rankCode(r, i) !== c) continue;
 			for (let q = 0; q < r; q++) { const k = rankCode(q, i); tally[q].set(k, (tally[q].get(k) || 0) + 1); }
 		}
+		// most of the taxon's points unnamed at a rank: an "unclassified" step there, so a few stray names cannot
+		// stand for the whole taxon; consecutive unnamed ranks make one step
 		const out = [];
 		tally.forEach((m, q) => {
 			let best = NONE, n = -1;
-			for (const [k, v] of m) if (k !== NONE && v > n) { best = k; n = v; }
+			for (const [k, v] of m) if (v > n || (v === n && k !== NONE)) { best = k; n = v; }
+			const prev = out[out.length - 1];
 			if (best !== NONE) out.push({ rank: q, code: best, name: rankNames[q][best] });
+			else if (prev?.code === NONE && prev.rank === q - 1) { prev.rank = q; prev.name = unclassifiedName(prev.from, q); }
+			else out.push({ rank: q, code: NONE, from: q, name: unclassifiedName(q, q), parent: prev ?? null });
 		});
 		out.push({ rank: r, code: c, name: rankNames[r][c] });
 		return out;
 	}
+	// a picked "unclassified" taxon: the points of its parent with no name at ranks from..rank
+	const unclassifiedName = (from, to) => `unclassified ${curLevels[from]}` + (to > from ? `–${curLevels[to]}` : '');
+	function inTaxon(t, i) {
+		if (!t || t.rank < 0) return true;
+		if (t.code !== NONE) return rankCode(t.rank, i) === t.code;
+		for (let q = t.from; q <= t.rank; q++) if (rankCode(q, i) !== NONE) return false;
+		return inTaxon(t.parent, i);
+	}
+	// the name a picked taxon goes by: its own, or for an unclassified one its nearest named ancestor's
+	const namedOf = (t) => (!t ? '' : t.code === NONE ? namedOf(t.parent) : t.rank < 0 ? t.name : rankNames[t.rank][t.code]);
 	// "contains" search (globe.json contains, contains_<rank>.bin from earthdna pack_globe.py --contains): every point
 	// carrying a taxon at or above the threshold, not only the points it labels. A rank's file loads on first use.
 	const containsFiles = new Map(), memberCache = new Map();
@@ -1190,10 +1213,10 @@ void main() {
 		const cm = filter?.contains ? memberCache.get(filter.contains) : null;  // a "contains" search (findAny), or a taxon picked inside one
 		const mk = mark?.contains ? memberCache.get(mark.contains) : null;
 		const counts = new Map();
-		let members = 0, marked = 0;
+		let members = 0, marked = 0, nextNamed = rankNames.length;
 		for (let i = 0; i < N; i++) {
 			const traitOk = trait < 0 || (((traits[T(i)] >> trait) & 1) === 1) !== traitNeg;
-			const inside = (!filter || ((!cm || cm[i] === 1) && (filter.rank < 0 || rankCode(filter.rank, i) === filter.code))) && traitOk;
+			const inside = (!filter || ((!cm || cm[i] === 1) && inTaxon(filter, i))) && traitOk;
 			const lit = mk ? mk[i] === 1 && traitOk : inside;
 			sel[i] = lit ? 1 : 0;
 			if (lit) marked++;
@@ -1201,10 +1224,14 @@ void main() {
 			members++;
 			const c = rankCode(level, i);
 			counts.set(c, (counts.get(c) || 0) + 1);
+			// unnamed here: the first deeper rank where any of these points has a name (where drilling in goes)
+			if (c === NONE && nextNamed > level + 1) for (let q = level + 1; q < nextNamed; q++) if (rankCode(q, i) !== NONE) { nextNamed = q; break; }
 		}
 		hasSel = (!!filter || !!mk || trait >= 0) && marked < N;
-		const ranked = [...counts].sort((a, b) => (a[0] === NONE) - (b[0] === NONE) || b[1] - a[1])
-			.map(([code, count]) => ({ code, count, name: code === NONE ? 'unclassified' : rankNames[level][code] }));
+		const ranked = [...counts].sort((a, b) => b[1] - a[1])
+			.map(([code, count]) => code === NONE
+				? { code, count, name: 'unclassified', next: nextNamed < rankNames.length ? nextNamed : undefined }
+				: { code, count, name: rankNames[level][code] });
 		// every listed taxon gets its own slot and colour; unclassified is the bright one
 		const palette = generatePalette(ranked.length), slot = new Map(), cols = new Float32Array(3 * (ranked.length + 1));
 		ranked.forEach((t, k) => {
@@ -1220,7 +1247,7 @@ void main() {
 		gl.bindBuffer(gl.ARRAY_BUFFER, cidxBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, cidx);
 		gl.bindBuffer(gl.ARRAY_BUFFER, selBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, sel);
 		// ASVs: kept when their lineage names the filter taxon; counted against each listed taxon by name
-		asvFilter = filter ? norm(filter.rank < 0 ? filter.name : rankNames[filter.rank][filter.code]) : '';
+		asvFilter = filter ? norm(namedOf(filter)) : '';
 		if (asv) {
 			const byName = new Map(ranked.map((t) => [norm(t.name), t]));
 			for (const t of ranked) t.asvs = 0;
@@ -1231,7 +1258,9 @@ void main() {
 			}
 			syncAsvOn();
 		}
-		const what = !filter ? '' : filter.rank < 0 ? `${filter.name} present` : rankNames[filter.rank][filter.code] + (filter.within ? ` with ${filter.within} present` : '');
+		const what = !filter ? '' : filter.rank < 0 ? `${filter.name} present`
+			: (filter.code === NONE ? (namedOf(filter) ? `${namedOf(filter)}, ${filter.name}` : filter.name) : rankNames[filter.rank][filter.code])
+				+ (filter.within ? ` with ${filter.within} present` : '');
 		const said = mk ? `${mark.name} present · ${marked.toLocaleString()} ${unit}` + (what ? ` (list: ${what} · ${members.toLocaleString()})` : '')
 			: what ? `${what} · ${members.toLocaleString()} ${unit}` : '';
 		if (!flagMode) $('status').textContent = said || IDLE;  // disagreements keep their summary
@@ -1702,7 +1731,10 @@ void main() {
 	let leading = !SYNC || Q.has('lead'), epoch = 0, lastSync = null, syncBound = '', syncIndexed = '', syncVw = '', syncOv = null;
 	const r6 = (v) => Math.round(v * 1e6) / 1e6;
 	const post = (what, body) => fetch(`${SYNC}/${what}`, { method: 'POST', body, headers: { 'content-type': 'application/json' } });
-	const filterDesc = (f) => (f ? (f.contains ? { n: f.within ?? f.name, k: 1, r: f.rank, c: f.code } : { r: f.rank, c: f.code }) : null);
+	const filterDesc = (f) => (f ? (f.contains ? { n: f.within ?? f.name, k: 1, r: f.rank, c: f.code }
+		: f.code === NONE ? { r: f.rank, c: f.code, f: f.from, p: filterDesc(f.parent) } : { r: f.rank, c: f.code }) : null);
+	const descFilter = (d) => (!d ? null : d.c === NONE
+		? { rank: d.r, code: NONE, from: d.f, name: unclassifiedName(d.f, d.r), parent: descFilter(d.p) } : { rank: d.r, code: d.c });
 	function snapshot() {
 		return {
 			e: epoch, from: ID, path: location.pathname, rot: rot.map(r6), zoom: r6(zoom), view: dome ? 'dome' : flat ? 'flat' : 'globe', alt: r6(domeAlt),
@@ -1753,7 +1785,7 @@ void main() {
 			const hit = containsLookup(f.n), r = f.r ?? -1;
 			if (hit) { try { filter = { rank: r, code: r < 0 ? -1 : f.c, name: r < 0 ? hit.name : rankNames[r][f.c], contains: await containsMembers(hit), within: r < 0 ? undefined : hit.name }; } catch { /* shown unfiltered */ } }
 		}
-		else if (f) filter = { rank: f.r, code: f.c };
+		else if (f) filter = descFilter(f);
 		let mark = null;
 		if (s.vw?.m) { const hit = containsLookup(s.vw.m); if (hit) { try { mark = { rank: -1, code: -1, name: hit.name, contains: await containsMembers(hit) }; } catch { /* shown unmarked */ } } }
 		if (s.asv !== asvOn && runs.length) await toggleAsv();
@@ -1919,6 +1951,10 @@ void main() {
 					rankPct = meta.ranks.levels.map((l) => { const q = meta.rankPercent.indexOf(l); return q < 0 ? null : u.subarray(q * N, (q + 1) * N); });
 				}
 			} catch { /* no shares */ }
+		}
+		if (meta.notes?.length > 1) {
+			const nb = await fetchBin('notes.bin').catch(() => null);
+			if (nb && nb.length === N) notes = nb;
 		}
 		// Highlight: genome traits (traits.bin, GTDB) and taxonomic disagreements (flags.bin, the label checks)
 		const selEl = $('trait');

@@ -45,7 +45,14 @@
 	}
 
 	// a row drills into its taxon; from the top list the path starts at the top rank, so every level above stays reachable
+	// the unclassified row goes straight to the first deeper rank where its points have names (none above have any)
 	function pickRow(item: RankedTaxon) {
+		if (item.code === NONE) {
+			const to = (item.next ?? level + 1) - 1;
+			const name = `unclassified ${taxa.levels[level]}` + (to > level ? `–${taxa.levels[to]}` : '');
+			stack = [...stack, { rank: to, code: NONE, from: level, name, parent: filter, contains: filter?.contains, within: filter?.contains ? (filter.within ?? filter.name) : undefined }];
+			return;
+		}
 		if (!filter && taxa.at) { stack = taxa.at(level, item.code); return; }
 		stack = [...stack, { rank: level, code: item.code, name: item.name, contains: filter?.contains, within: filter?.contains ? (filter.within ?? filter.name) : undefined }];
 	}
@@ -116,7 +123,7 @@
 			<li>
 				<button
 					class="taxon"
-					disabled={item.code === NONE || (filter !== null && level === filter.rank)}
+					disabled={(item.code === NONE && item.next === undefined) || (filter !== null && level === filter.rank)}
 					onclick={() => pickRow(item)}
 				>
 					<span class="sw" style="background:{item.color}"></span>

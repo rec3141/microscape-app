@@ -63,6 +63,8 @@ export interface Taxon {
 	name: string;
 	contains?: string; // a "contains" search: every point carrying this taxon (rank and code are -1, or the taxon picked among those points)
 	within?: string; // with a picked taxon inside a "contains" search: the taxon searched for
+	from?: number; // code NONE: the points of parent with no name at ranks from..rank
+	parent?: Taxon | null;
 }
 
 export interface RankedTaxon {
@@ -71,6 +73,7 @@ export interface RankedTaxon {
 	count: number;
 	asvs?: number;
 	color: string;
+	next?: number; // the unclassified row: the first deeper rank where some of its points have a name (absent: none do)
 }
 
 export interface Taxa {
