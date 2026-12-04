@@ -133,7 +133,7 @@ export const DATASETS: Dataset[] = [
 		slug: 'ltplus',
 		name: 'LTPlus',
 		base: '/earthdna/ltplus-2026-07',
-		version: 'ltplus-2026-07-1',
+		version: 'ltplus-2026-07-2',
 		release: null,
 		count: 88171,
 		unit: ['sequence', 'sequences'],
