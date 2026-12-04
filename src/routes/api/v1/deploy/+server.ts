@@ -9,6 +9,7 @@ import { getDb, generateId } from '$lib/server/db';
 import { authenticateApiKey, extractBearer } from '$lib/server/api-keys';
 import { RunCreateBody, VISIBILITY } from '$lib/server/schemas/runs';
 import { apiError } from '$lib/server/api-errors';
+import { headerText } from '$lib/server/header-text';
 
 /**
  * POST /api/v1/deploy — ingest a run from an external pipeline.
@@ -60,8 +61,8 @@ export const POST: RequestHandler = async ({ request }) => {
 
 	const slug = request.headers.get('x-microscape-slug')?.trim();
 	const pipelineSlug = request.headers.get('x-microscape-pipeline')?.trim();
-	const name = (request.headers.get('x-microscape-name') || slug || '').trim();
-	const description = request.headers.get('x-microscape-description')?.trim() || null;
+	const name = (headerText(request.headers.get('x-microscape-name')) || slug || '').trim();
+	const description = headerText(request.headers.get('x-microscape-description'))?.trim() || null;
 	const visibilityHeader = request.headers.get('x-microscape-visibility')?.trim().toLowerCase() || 'private';
 	const visibilityParse = VISIBILITY.safeParse(visibilityHeader);
 	if (!visibilityParse.success) {
