@@ -96,7 +96,7 @@
 		type="text"
 		bind:value
 		{placeholder}
-		oninput={() => onType?.()}
+		oninput={() => { focused = true; onType?.(); }}
 		onfocus={() => (focused = true)}
 		onblur={() => setTimeout(() => (focused = false), 150)}
 		onkeydown={handleKeydown}
