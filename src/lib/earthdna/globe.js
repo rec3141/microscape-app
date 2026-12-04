@@ -1068,13 +1068,29 @@ void main() {
 		for (const v of byName.values()) v.sort((a, b) => b.count - a.count);
 	}
 	const uses = (name) => byName.get((name || '').toLowerCase()) || [];
-	// the most-used taxon of that name (exact, case-insensitive) and the lineage above it: at each higher rank
-	// the taxon most of its members carry, so a few mislabelled references cannot hang it under the wrong domain
+	// the most-used taxon of that name (exact, case-insensitive) and the lineage above it: from the tree when the globe
+	// has one, otherwise at each higher rank the taxon most of its members carry, so a few mislabelled references
+	// cannot hang it under the wrong domain
 	function find(name) {
 		const hit = uses(name)[0];
 		return hit ? lineageAt(hit.rank, hit.code) : null;
 	}
+	// the taxonomy as a tree (tree.bin, earthdna pack_globe.py): for ranks 1.. (phylum .. species), each code's nearest
+	// named ancestor; ranks it skips make one "unclassified" step
+	let tree = null;
+	function treeLineage(r, c) {
+		const up = [{ rank: r, code: c }];
+		while (r > 0) { const k = tree.off[r] + c; [r, c] = [tree.rank[k], tree.code[k]]; up.push({ rank: r, code: c }); }
+		const out = [];
+		for (const t of up.reverse()) {
+			const prev = out[out.length - 1];
+			if (prev && t.rank > prev.rank + 1) out.push({ rank: t.rank - 1, code: NONE, from: prev.rank + 1, name: unclassifiedName(prev.rank + 1, t.rank - 1), parent: prev });
+			out.push({ rank: t.rank, code: t.code, name: rankNames[t.rank][t.code] });
+		}
+		return out;
+	}
 	function lineageAt(r, c) {
+		if (tree && !labelKey) return treeLineage(r, c);
 		const tally = Array.from({ length: r }, () => new Map());
 		for (let i = 0; i < N; i++) {
 			if (rankCode(r, i) !== c) continue;
@@ -1942,6 +1958,14 @@ void main() {
 		const R = meta.ranks;
 		rankNames = taxNames = [doms, ...R.levels.slice(1, 5).map((l) => R.names[l]), meta.genera, meta.species];
 		curLevels = R.levels;
+		if (meta.tree) {
+			const b = await fetchBin('tree.bin').catch(() => null), lens = rankNames.slice(1).map((x) => x.length);
+			const T = lens.reduce((x, y) => x + y, 0), pad = T % 2;
+			if (b && b.length === 3 * T + pad) {
+				const off = [0, 0]; for (const n of lens) off.push(off[off.length - 1] + n);  // off[r]: rank r's first entry
+				tree = { off, rank: b.subarray(0, T), code: new Uint16Array(b.buffer.slice(b.byteOffset + T + pad, b.byteOffset + 3 * T + pad)) };
+			}
+		}
 		if (meta.tipPercent) { try { const b = await fetchBin('tippct.bin'); if (b.length === N) tipPct = b; } catch { /* no percentages */ } }
 		if (meta.rankPercent) {
 			try {
