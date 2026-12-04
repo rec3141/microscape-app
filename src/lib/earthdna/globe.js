@@ -594,7 +594,35 @@ void main() {
 		});
 		dirty = true;
 	}
+	// rings on the sequences an id search found (findId), kept on their points as the globe turns
+	let found = [];
+	const foundPool = [];
+	function placeFound() {
+		const box = $('labels'), lw = canvas.clientWidth, h = canvas.clientHeight, sc = scale(), w = wallSpan(lw), X0 = wallX0(lw);
+		let k = 0;
+		if (!dome && !morph) for (const i of found) {
+			const q = toView(toXyz(LL[2 * i], LL[2 * i + 1]));
+			let x, y;
+			if (!flat) { if (q[2] < 0) continue; const f = FOC / (CAM - q[2]); x = q[0] * f; y = q[1] * f; }
+			else {
+				const lam = Math.atan2(q[0], q[2]), phi = Math.asin(Math.max(-1, Math.min(1, q[1])));
+				let t = phi; for (let n = 0; n < 6; n++) t -= (2 * t + Math.sin(2 * t) - Math.PI * Math.sin(phi)) / (2 + 2 * Math.cos(2 * t) + 1e-6);
+				x = 0.9003163 * lam * Math.cos(t) * 0.5; y = 1.4142136 * Math.sin(t) * 0.5;
+			}
+			const sx = x * sc[0] * lw / 2 + w / 2 - X0, sy = (1 - y * sc[1]) / 2 * h;
+			let el = foundPool[k];
+			if (!el) {
+				el = document.createElement('div');
+				el.style.cssText = 'position:absolute;left:0;top:0;width:20px;height:20px;border:2px solid #fff;border-radius:50%;box-shadow:0 0 0 2px #06101c,inset 0 0 0 1px #06101c;pointer-events:none';
+				box.appendChild(el); foundPool.push(el);
+			}
+			el.style.transform = `translate(${(sx - 10).toFixed(1)}px, ${(sy - 10).toFixed(1)}px)`;
+			el.hidden = false; k++;
+		}
+		for (; k < foundPool.length; k++) foundPool[k].hidden = true;
+	}
 	function placeLabels() {
+		placeFound();
 		const box = $('labels');
 		if (!labelSets.length || morph || !labelsOn) { for (const el of labelPool) el.hidden = true; return; }
 		if (dome) return placeDomeLabels();
@@ -684,6 +712,46 @@ void main() {
 		const r = await fetch(url(name));
 		if (!r.ok) throw new Error(`${r.status} ${name}`);
 		return new Uint8Array(await r.arrayBuffer());
+	}
+	// sequence ids (globe.json ids, earthdna pack_globe.py --ids), a small file at a time: ids/p/ by point,
+	// ids/a/ by a hash of the accession (the id up to its first '.')
+	const idFiles = new Map();
+	function idLines(path) {
+		if (!idFiles.has(path)) idFiles.set(path, fetch(url(path)).then((r) => (r.ok ? r.text() : Promise.reject(new Error(`${r.status} ${path}`)))).then((t) => t.split('\n')));
+		return idFiles.get(path);
+	}
+	const pad4 = (k) => String(k).padStart(4, '0');
+	function fnv1a(t) {
+		let h = 0x811c9dc5;
+		for (const b of new TextEncoder().encode(t)) h = Math.imul(h ^ b, 0x01000193) >>> 0;
+		return h;
+	}
+	async function idOf(i) {
+		if (!meta.ids) return null;
+		const lines = await idLines(`ids/p/${pad4(Math.floor(i / meta.ids.per))}.txt`).catch(() => null);
+		return lines?.[i % meta.ids.per] || null;
+	}
+	// a search by id: an exact id, or an accession for all its genes; turns to the first and rings them all
+	async function findId(q) {
+		q = q.trim();
+		if (!meta.ids || !q) return false;
+		const acc = q.split('.')[0].toUpperCase(), Q = q.toUpperCase();
+		const lines = await idLines(`ids/a/${pad4(fnv1a(acc) % meta.ids.shards)}.txt`).catch(() => null);
+		if (!lines || !alive) return false;
+		const hits = [];
+		for (const l of lines) {
+			const t = l.indexOf('\t'); if (t < 0) continue;
+			const id = l.slice(0, t).toUpperCase();
+			if (id === Q || (acc === Q && id.split('.')[0] === acc)) hits.push([l.slice(0, t), +l.slice(t + 1)]);
+		}
+		if (!hits.length) { found = []; dirty = true; $('status').textContent = `No sequence ${q} in this globe.`; return false; }
+		found = hits.slice(0, 50).map((h) => h[1]);
+		const [id, i] = hits[0], p = toXyz(LL[2 * i], LL[2 * i + 1]);
+		stopSpin(); centreOn(Math.atan2(p[1], p[0]), Math.asin(Math.max(-1, Math.min(1, p[2])))); setZoom(Math.max(zoom, 6));
+		const g = meta.genera[gen[T(i)]], sp = meta.species[spc[T(i)]];
+		$('status').textContent = (hits.length > 1 ? `${hits.length.toLocaleString()} sequences from ${acc}, ringed; centred on ` : '') + `${id} · ${sp || (g ? g + ' sp.' : (meta.groups[grp[i]] || '').replace(' · ', ' › '))}`;
+		dirty = true;
+		return true;
 	}
 	async function ensureFlags() {
 		if (flags) return true;
@@ -1287,16 +1355,18 @@ void main() {
 	// a click copies the point's record (copyRecord); a click on empty space clears a pick made in the picker
 	function pickPoint(cx, cy) {
 		const i = nearest(cx, cy);
-		if (i < 0) { if (hasSel || pickedLevel >= 0) onClear(); return; }
+		if (i < 0) { if (found.length) { found = []; dirty = true; } if (hasSel || pickedLevel >= 0) onClear(); return; }
 		if (rankArr) copyRecord(i);
 	}
 	// a clicked point's record to the clipboard, as "field<TAB>value" lines (pastes as two spreadsheet columns), the
 	// same whichever labels are on: its record (the first label set with one), each label set's path, then its taxonomy
 	// (on globes of metagenomes, the predominant lineage). Label sets not yet shown are loaded first.
 	async function copyRecord(i) {
+		const idReq = idOf(i);
 		for (const def of meta.labelSets ?? []) await loadSet(def, true);
+		const id = await idReq;
 		if (!alive) return;
-		const out = [], cap = (x) => x.charAt(0).toUpperCase() + x.slice(1);
+		const out = id ? [['Sequence', id]] : [], cap = (x) => x.charAt(0).toUpperCase() + x.slice(1);
 		const S = Object.values(setInfo)[0];
 		if (S) {
 			const v = S.rows[i].split('\t');
@@ -1315,7 +1385,7 @@ void main() {
 		if (!out.length || !navigator.clipboard) return;
 		const text = out.map((x) => x.join('\t')).join('\n');
 		navigator.clipboard.writeText(text).then(
-			() => { if (alive) $('status').textContent = `Copied ${S ? `the ${unitOne} record` : 'the taxonomy'} to the clipboard.`; },
+			() => { if (alive) $('status').textContent = `Copied ${S ? `the ${unitOne} record` : id ? `${id} and its taxonomy` : 'the taxonomy'} to the clipboard.`; },
 			() => {}
 		);
 	}
@@ -1384,7 +1454,7 @@ void main() {
 		buildLabels();
 		const start = key ? Math.min(2, curLevels.length - 1) : Math.max(0, curLevels.indexOf('class'));
 		view(start, null);
-		onTaxa({ levels: curLevels, names: rankNames, find: findAny, count, describe, start, noun: key ? 'category' : 'taxon', title: key ? meta.labelSets.find((x) => x.key === key).name : 'Taxa', searchNames: searchNames(), predominant: !!meta.contains && !key, lineage: key ? undefined : find, at: lineageAt });
+		onTaxa({ levels: curLevels, names: rankNames, find: findAny, count, describe, start, noun: key ? 'category' : 'taxon', title: key ? meta.labelSets.find((x) => x.key === key).name : 'Taxa', searchNames: searchNames(), predominant: !!meta.contains && !key, lineage: key ? undefined : find, at: lineageAt, findId: meta.ids ? findId : undefined });
 		return true;
 	}
 	on(window, 'keydown', (e) => { if (e.key === 'Escape' && !(e.target instanceof HTMLInputElement)) onClear(); });
@@ -2010,7 +2080,7 @@ void main() {
 		$('loading').hidden = true; dirty = true;
 		// amplicon runs load and show only when asked (Show amplicon runs)
 		namesIndex();
-		onTaxa({ levels: R.levels, names: rankNames, find: findAny, count, describe, searchNames: searchNames(), predominant: !!meta.contains, lineage: find, at: lineageAt });
+		onTaxa({ levels: R.levels, names: rankNames, find: findAny, count, describe, searchNames: searchNames(), predominant: !!meta.contains, lineage: find, at: lineageAt, findId: meta.ids ? findId : undefined });
 		// Labels: the taxonomy, or a label set the globe carries (e.g. each point's environment)
 		if (meta.labelSets?.length) {
 			const lEl = $('labelSet');

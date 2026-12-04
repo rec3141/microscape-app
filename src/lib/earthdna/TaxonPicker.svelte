@@ -80,12 +80,13 @@
 <div class="picker">
 	<AutocompleteInput
 		bind:value={query}
-		placeholder={taxa.noun === 'category' ? (taxa.searchNames ? 'Find a category or taxon, e.g. Marine, Prevotella' : 'Find a category, e.g. Marine') : 'Find a taxon, e.g. Pseudomonadota'}
+		placeholder={taxa.noun === 'category' ? (taxa.searchNames ? 'Find a category or taxon, e.g. Marine, Prevotella' : 'Find a category, e.g. Marine') : (taxa.findId ? 'Find a taxon or sequence id' : 'Find a taxon, e.g. Pseudomonadota')}
 		{candidates}
 		expand={expandTaxonQuery}
 		weight={taxa.count}
 		detail={taxa.describe}
 		onPick={navigateToTaxon}
+		onSubmit={taxa.findId ? (q) => taxa.findId!(q) : null}
 		onClear={() => { if (!mark || markFromSearch) stack = []; mark = null; }}
 	/>
 
